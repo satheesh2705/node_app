@@ -1,0 +1,80 @@
+workflow:
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "demo"'
+      when: always
+    - when: never
+
+stages:
+  - deploy
+
+.deploy_template: &deploy_template
+  stage: deploy
+  image: node:22
+  before_script:
+    - echo "$SERVER_KEY" > /tmp/private_key.pem
+    - chmod 600 /tmp/private_key.pem
+    - export SSHPATH="ssh -o StrictHostKeyChecking=no -i /tmp/private_key.pem"
+  script:
+    - set -e
+    - echo "Deploying application to $ENVIRONMENT..."
+    - echo "Connecting to $SERVER_USERNAME@$SERVER_IP"
+    - |
+      ssh -o StrictHostKeyChecking=no -i /tmp/private_key.pem $SERVER_USERNAME@$SERVER_IP \
+      "sudo -H -u lfbuser bash -lc '
+
+        set -e
+        export NVM_DIR=\"/home/lfbuser/.nvm\"
+        [ -s \"\$NVM_DIR/nvm.sh\" ] && . \"\$NVM_DIR/nvm.sh\"
+
+      # Load user environment so npm is available
+      #export NVM_DIR="\$HOME/.nvm"
+      #[ -s "\$NVM_DIR/nvm.sh" ] && \. "\$NVM_DIR/nvm.sh"
+      #[ -s "\$NVM_DIR/bash_completion" ] && \. "\$NVM_DIR/bash_completion"
+
+           
+        echo "Checking if directory $PROJECT_NAME exists..."
+        if [ ! -d "/var/www/$PROJECT_NAME" ]; then
+          echo "Directory does not exist. Cloning repository..."
+          git clone "https://$GIT_USERNAME:$GIT_TOKEN@$REPO_URL" /var/www/$PROJECT_NAME
+        fi
+        
+        cd /var/www/$PROJECT_NAME
+        git fetch --all
+        git checkout $BRANCH_NAME
+        git reset --hard origin/$BRANCH_NAME
+        git clean -fd
+        git pull origin "$BRANCH_NAME"
+
+        node -v
+        npm -v
+
+        npm install
+        pm2 restart "$PROJECT_NAME" || pm2 start "npm" --name "$PROJECT_NAME" -- start
+        pm2 save
+      '"
+
+# For prod later
+# deploy_master:
+#   <<: *deploy_template
+#   rules:
+#     - if: '$CI_COMMIT_BRANCH == "master"'
+#       when: always
+#   variables:
+#     SERVER_KEY: $EC2_PROD_PRIVATE_KEY
+#     SERVER_USERNAME: $EC2_PROD_USER
+#     SERVER_IP: $EC2_PROD_HOST
+#     ENVIRONMENT: "PROD"
+#     BRANCH_NAME: "master"
+
+deploy_demo:
+  <<: *deploy_template
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "demo"'
+      when: always
+  variables:
+    SERVER_KEY: $EC2_PRIVATE_KEY
+    SERVER_USERNAME: $EC2_USER
+    SERVER_IP: $EC2_HOST
+    ENVIRONMENT: "DEMO"
+    BRANCH_NAME: "demo"
+    
